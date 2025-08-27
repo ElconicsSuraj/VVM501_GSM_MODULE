@@ -1,0 +1,114 @@
+#define RXD2 27
+#define TXD2 26
+#define powerPin 4
+#define LED_PIN 2
+
+#define SerialAT Serial1
+String number = "+917091779931"; // Your number
+bool ledState = false;
+bool callInProgress = false; // Track ongoing call
+
+void setup() {
+  pinMode(powerPin, OUTPUT);
+  digitalWrite(powerPin, LOW);
+  pinMode(LED_PIN, OUTPUT);
+  digitalWrite(LED_PIN, LOW);
+
+  Serial.begin(115200);
+  delay(100);
+  SerialAT.begin(115200, SERIAL_8N1, RXD2, TXD2);
+  delay(10000);
+
+  Serial.println("Modem Reset, please wait");
+  SerialAT.println("AT+CRESET");
+  delay(20000);
+
+  SerialAT.println("ATE0"); // Echo off
+  delay(1000);
+
+  Serial.println("Checking SIM...");
+  SerialAT.println("AT+CPIN?");
+  delay(1000);
+  Serial.println(readLine());
+
+  SerialAT.println("AT+CMGF=1"); // SMS text mode
+  delay(500);
+
+  SerialAT.println("AT+CNMI=2,2,0,0,0"); // Instant SMS receive
+  delay(500);
+
+  SerialAT.println("AT+CLIP=1"); // Caller ID
+  delay(500);
+
+  Serial.println("Ready for SMS or Call...");
+}
+
+void loop() {
+  if (SerialAT.available()) {
+    String line = readLine();
+    line.trim();
+    if (line.length() == 0) return;
+
+    Serial.println("Modem: " + line);
+
+    // Handle SMS
+    if (line.startsWith("+CMT:")) {
+      String smsContent = readLine(); // read the SMS body
+      smsContent.trim();
+      smsContent.toLowerCase();
+      Serial.println("SMS Content: " + smsContent);
+
+      if (smsContent == "on") {
+        ledState = true;
+        digitalWrite(LED_PIN, HIGH);
+        SendMessage("LED is ON");
+      } else if (smsContent == "off") {
+        ledState = false;
+        digitalWrite(LED_PIN, LOW);
+        SendMessage("LED is OFF");
+      }
+    }
+
+    // Handle Call Events
+    if (line.indexOf("RING") != -1 || line.startsWith("+CLIP:")) {
+      if (!callInProgress) {
+        callInProgress = true; // Mark call as started
+        Serial.println("Incoming call detected...");
+      }
+    }
+
+    if (line.indexOf("NO CARRIER") != -1) {
+      if (callInProgress) {
+        // Call ended, treat as one miss call event
+        callInProgress = false;
+        ledState = !ledState;
+        digitalWrite(LED_PIN, ledState ? HIGH : LOW);
+        SendMessage(ledState ? "LED is ON (by Missed Call)" : "LED is OFF (by Missed Call)");
+        Serial.println("Missed call event -> LED toggled.");
+      }
+    }
+  }
+}
+
+String readLine() {
+  String line = "";
+  while (SerialAT.available()) {
+    char c = SerialAT.read();
+    if (c == '\n') break;
+    if (c != '\r') line += c;
+  }
+  return line;
+}
+
+void SendMessage(String msg) {
+  SerialAT.println("AT+CMGF=1");
+  delay(500);
+  SerialAT.print("AT+CMGS=\"");
+  SerialAT.print(number);
+  SerialAT.println("\"");
+  delay(500);
+  SerialAT.print(msg);
+  delay(500);
+  SerialAT.write(26); // CTRL+Z
+  delay(3000);
+}
